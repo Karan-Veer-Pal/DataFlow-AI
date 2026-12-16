@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: dataflow-ai
+    runtime: docker
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
