@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DataFlow AI</title>
+<script src="/static/plotly.min.js"></script>
+<style>
+:root{--bg:#f5f6fb;--card:#fff;--ink:#161a2b;--mute:#667;--line:#e3e5ef;--brand:#4f46e5}
+[data-theme=dark]{--bg:#0e1120;--card:#171b2e;--ink:#e8eaf6;--mute:#99a;--line:#2a2f48;--brand:#818cf8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+header b{font-size:18px;color:var(--brand);cursor:pointer}header span{flex:1;color:var(--mute)}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr)}
+nav{padding:10px;border-right:1px solid var(--line);min-height:calc(100vh - 55px)}
+nav a{display:block;padding:7px 10px;border-radius:8px;cursor:pointer}nav a.on{background:var(--brand);color:#fff}
+main{padding:16px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}
+.grid .card{margin:0}.big{font-size:22px;font-weight:700;overflow-wrap:anywhere}.mute{color:var(--mute);font-size:12px}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;margin-bottom:14px}.charts .card{margin:0;min-width:0}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{color:var(--mute)}
+button,.btn{background:var(--brand);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+button.alt{background:transparent;color:var(--brand);border:1px solid var(--brand)}
+input,select,textarea{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;max-width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:8px}.row label{display:flex;flex-direction:column;font-size:12px;color:var(--mute)}
+#msg{position:fixed;right:16px;bottom:16px;max-width:360px;background:#b91c1c;color:#fff;padding:10px 14px;border-radius:8px;display:none}
+.spin{width:34px;height:34px;border:4px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite;margin:30px auto}@keyframes s{to{transform:rotate(360deg)}}
+@media(max-width:760px){.layout{display:block}nav{min-height:0;display:flex;overflow-x:auto;border:0}nav a{white-space:nowrap}.charts{grid-template-columns:1fr}}
+@media print{header,nav,.noprint{display:none}.layout{display:block}}
+</style>
+</head>
+<body>
+<header><b onclick="home()">◈ DataFlow AI</b><span>Transform Raw Data into Actionable Insights.</span><button class="alt" onclick="theme()">Light / Dark</button></header>
+<div class="layout"><nav id="nav"></nav><main id="main"></main></div>
+<div id="msg"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let store={};try{store=localStorage}catch(e){}
+let key=store.dfkey;if(!key){key=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');store.dfkey=key}
+let cfg,P=null,mod=1,filters={values:{}},seq=0;
+document.documentElement.dataset.theme=store.dftheme||'light';
+function theme(){const d=document.documentElement.dataset;d.theme=d.theme=='dark'?'light':'dark';store.dftheme=d.theme;P?open_(mod):home()}
+function say(t){$('msg').textContent=t;$('msg').style.display='block';setTimeout(()=>$('msg').style.display='none',6000)}
+async function api(path,opt={}){
+  opt.headers={'X-Workspace':key,...(opt.json?{'Content-Type':'application/json'}:{})};
+  if(opt.json)opt.body=JSON.stringify(opt.json);
+  const r=await fetch('/api/'+path,opt);
+  if(!r.ok){let m='Request failed ('+r.status+')';try{m=(await r.json()).detail||m}catch(e){}say(m);throw Error(m)}
+  return opt.blob?r.blob():r.json()}
+
+function nav(){$('nav').innerHTML=cfg.modules.map((m,i)=>`<a class="${P&&mod==i+1?'on':''}" onclick="open_(${i+1})">${String(i+1).padStart(2,'0')} ${esc(m)}</a>`).join('')}
+
+async function home(){
+  P=null;seq++;nav();const d=await api('projects');
+  $('main').innerHTML=`<div class="card"><h2>Welcome to DataFlow AI</h2><p>Upload a raw dataset (CSV, XLSX, XLS or JSON, up to ${cfg.max_mb} MB) and work through the whole analytics lifecycle.</p>
+  <div class="row"><input type="file" id="file" accept=".csv,.xlsx,.xls,.json" multiple><button onclick="upload()">Upload Dataset</button></div>
+  <div class="row">Try a sample: ${cfg.samples.map(s=>`<button class="alt" onclick="sample('${esc(s)}')">${esc(s)}</button>`).join('')}</div>
+  <p class="mute">Files are stored on this application's server. Your projects are tied to this browser. Nothing is sent to an AI service unless you tick the consent box in a module.</p></div>
+  <div class="grid"><div class="card"><div class="mute">Datasets in this workspace</div><div class="big">${d.projects.length}</div></div>
+  <div class="card"><div class="mute">AI assistance</div><div class="big">${cfg.ai?'Available':'Rule-based'}</div></div></div>
+  <div class="card"><h3>Use my projects on another device</h3><p class="mute">Copy your private workspace key, then paste it on the other computer. Anyone with the key can see these projects.</p><div class="row"><input id="wk" size="36" value="${esc(key)}"><button class="alt" onclick="useKey()">Use this key</button></div></div>
+  <div class="card"><h3>Recent projects</h3><table>${d.projects.map(p=>`<tr><td><a href="#" onclick="select_('${p.id}');return false">${esc(p.name)}</a></td><td>${esc(p.file)}</td><td>${esc(p.updated)} UTC</td></tr>`).join('')||'<tr><td>No projects yet.</td></tr>'}</table></div>
+  <div class="card"><h3>Recent activity</h3><table>${d.activity.map(a=>`<tr><td>${esc(a.time)}</td><td>${esc(a.project)}</td><td>${esc(a.action)}</td></tr>`).join('')||'<tr><td>Nothing yet.</td></tr>'}</table></div>`}
+
+function useKey(){const v=$('wk').value.trim();if(!/^[A-Za-z0-9-]{16,64}$/.test(v))return say('That key is not valid.');key=v;store.dfkey=v;home()}
+
+async function upload(){const files=[...$('file').files];if(!files.length)return say('Choose a file first.');
+  let last;$('main').insertAdjacentHTML('afterbegin','<div class="spin"></div>');
+  try{for(const f of files){const b=new FormData();b.append('file',f);last=await api('upload',{method:'POST',body:b})}}finally{document.querySelector('.spin')?.remove()}
+  select_(last.id)}
+async function sample(n){select_((await api('sample/'+encodeURIComponent(n),{method:'POST'})).id)}
+async function select_(id){filters={values:{}};P=await api('projects/'+id);open_(P.ops.length?6:1)}
+async function reload(){P=await api('projects/'+P.id);await open_(mod)}
+
+const opts=(list,sel)=>list.map(c=>`<option ${c==sel?'selected':''}>${esc(c)}</option>`).join('');
+const cols=type=>P.columns.filter(c=>!type||c.type==type).map(c=>c.name);
+const field=(label,html)=>`<label>${label}${html}</label>`;
+const CLEAN=['drop_duplicates','trim','standardize_text','fill_missing','convert_type','fix_dates','merge_categories','outliers','drop_columns','filter_rows'];
+const TRANS=['formula','date_parts','split','merge_columns','rename','encode','normalize','math','aggregate','join'];
+
+async function panel(){
+  const s=P.settings;
+  if(mod==1){const c=s.context||{};return `<div class="card noprint"><h3>Describe your business context</h3>${['domain','problem','objectives','stakeholders','scope'].map(k=>`<div class="row"><label style="flex:1">${k}<input id="c_${k}" value="${esc(c[k])}"></label></div>`).join('')}<button onclick="saveContext()">Save</button></div>`}
+  if(mod==2)return `<div class="card noprint row"><button onclick="dl('original')">Download original</button><button class="alt" onclick="home()">Upload another dataset</button></div>`;
+  if(mod==4)return `<div class="card noprint"><div class="row">${field('Column',`<select id="dc">${opts(cols())}</select>`)}${field('Field',`<select id="df">${opts(['Description','Business meaning','Analytical usage'])}</select>`)}${field('New text','<input id="dv" size="40">')}<button onclick="saveDict()">Save edit</button></div><button class="alt" onclick="dl('dictionary.csv')">Export CSV</button> <button class="alt" onclick="dl('dictionary.xlsx')">Export Excel</button></div>`;
+  if(mod==6||mod==7){const list=mod==6?CLEAN:TRANS;const others=(await api('projects')).projects.filter(p=>p.id!=P.id);
+    return `<div class="card noprint"><div class="row">${field('Operation',`<select id="op">${opts(list)}</select>`)}
+    ${field('Columns (Ctrl/Cmd-click; empty = default)',`<select id="ocols" multiple size="5">${opts(cols())}</select>`)}</div>
+    <div class="row">${field('Method / case / type',`<select id="om"><option value="">(default)</option>${opts(mod==6?['mean','median','mode','ffill','value','drop_rows','title','lower','upper','number','date','text','cap','remove']:['onehot','label','minmax','zscore','log','sqrt','square','sum','mean','median','min','max','count'])}</select>`)}
+    ${field(mod==6?'Fill value / filter expression / old=new pairs (;)':'Formula, e.g. [Revenue]-[Cost]','<input id="ov" size="34">')}
+    ${mod==7?field('New name','<input id="on">')+field('Delimiter','<input id="od" size="4">')+field('Value column (aggregate)',`<select id="ovc">${opts(cols('numeric'))}</select>`)+field('Join dataset',`<select id="oj">${others.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>`)+field('Join key',`<select id="ok">${opts(cols())}</select>`):''}</div>
+    <div class="row"><button class="alt" onclick="doOp(true)">Preview</button><button onclick="doOp(false)">Apply</button>${mod==6?'<button class="alt" onclick="autoClean()">One-click auto clean</button>':''}<button class="alt" onclick="undo(false)">Undo last</button><button class="alt" onclick="undo(true)">Reset to original</button></div>
+    <div class="row"><button class="alt" onclick="dl('csv')">Download CSV</button><button class="alt" onclick="dl('xlsx')">Download Excel</button></div>
+    <h4>Operation history (lineage)</h4><table>${P.ops.map((o,i)=>`<tr><td>${i+1}</td><td>${esc(o.type)}</td><td>${esc(JSON.stringify(o.params))}</td><td>${esc(o.time)}</td></tr>`).join('')||'<tr><td>No operations yet.</td></tr>'}</table></div><div id="preview"></div>`}
+  if(mod==8)return `<div class="card noprint"><div class="row">${field('Column',`<select id="rc">${opts(cols())}</select>`)}${field('Rule',`<select id="rr">${opts(['mandatory','unique','range','allowed','expression','reference'])}</select>`)}${field('Value: min,max / a,b,c / [A]>0 / other dataset name','<input id="rv" size="34">')}<button onclick="addRule()">Add rule</button><button class="alt" onclick="set_({rules:[]})">Clear rules</button></div></div>`;
+  if(mod==10)return `<div class="card noprint row">${field('KPI name','<input id="kn">')}${field('Function',`<select id="kf">${opts(['sum','mean','median','min','max','count','nunique'])}</select>`)}${field('Column',`<select id="kc">${opts(cols())}</select>`)}<button onclick="addKpi()">Add custom KPI</button></div>`;
+  if(mod==11)return `<div class="card noprint row">${field('Test',`<select id="tt">${opts(['ttest','anova','chi2','pearson','spearman','paired'])}</select>`)}${field('Column A (group for ttest/anova)',`<select id="ta">${opts(cols())}</select>`)}${field('Column B (value)',`<select id="tb">${opts(cols())}</select>`)}<button onclick="addTest()">Run test</button></div>`;
+  if(mod==12){const date=cols('date')[0];return `<div class="card noprint row">${Object.entries(P.filters).slice(0,5).map(([c,v],i)=>field(esc(c),`<select data-col="${esc(c)}" onchange="setFilter(this)"><option value="">All</option>${opts(v,filters.values[c])}</select>`)).join('')}${date?field('From','<input type="date" onchange="filters.from=this.value;open_(12)" value="'+esc(filters.from)+'">')+field('To','<input type="date" onchange="filters.to=this.value;open_(12)" value="'+esc(filters.to)+'">'):''}<button class="alt" onclick="window.print()">Export (print to PDF)</button></div>`}
+  if(mod==14)return `<div class="card noprint row"><button onclick="dl('pdf')">Download PDF report</button><button onclick="dl('docx')">Download DOCX report</button><button class="alt" onclick="dl('csv')">Processed CSV</button><button class="alt" onclick="dl('xlsx')">Processed Excel</button></div>`;
+  return ''}
+
+async function open_(n){
+  if(!P)return say('Upload or select a dataset first.');
+  mod=n;const mine=++seq;nav();
+  const controls=await panel();if(mine!=seq)return;
+  $('main').innerHTML=`<div class="card"><b>${esc(P.name)}</b> <span class="mute">${esc(P.file)} · ${P.shape[0].toLocaleString()} rows × ${P.shape[1]} columns · ${P.ops.length} operation(s)</span>
+   <span class="noprint"> <button class="alt" onclick="rename()">Rename</button> <button class="alt" onclick="del()">Delete</button></span></div>
+   <h2>${String(n).padStart(2,'0')} ${esc(cfg.modules[n-1])}</h2>${controls}<div id="out"><div class="spin"></div></div>
+   <div class="card noprint"><h3>AI explanation</h3>${cfg.ai?`<label><input type="checkbox" id="consent"> Send this module's result summary (may include sample values) to the external AI service.</label><div class="row"><input id="q" placeholder="Optional question" size="50"><button onclick="explain()">Explain</button></div><div id="ai"></div>`:'<span class="mute">External AI is not configured, so this module uses rule-based analysis only.</span>'}</div>`;
+  try{const q=n==12?'?filters='+encodeURIComponent(JSON.stringify(filters)):'';
+    const r=await api(`projects/${P.id}/module/${n}${q}`);if(mine==seq)draw($('out'),r.blocks)}
+  catch(e){if(mine==seq)$('out').innerHTML='<div class="card">'+esc(e.message)+'</div>'}}
+
+function draw(el,blocks){
+  el.innerHTML='';let grid=null;const charts=[];
+  for(const b of blocks){
+    if(b.type=='cards'){el.insertAdjacentHTML('beforeend','<div class="grid">'+b.items.map(i=>`<div class="card"><div class="mute">${esc(i.label)}</div><div class="big">${esc(i.value)}</div><div class="mute">${esc(i.note)}</div></div>`).join('')+'</div>');grid=null;continue}
+    if(b.type=='chart'){if(!grid){grid=document.createElement('div');grid.className='charts';el.appendChild(grid)}
+      const d=document.createElement('div');d.className='card';grid.appendChild(d);charts.push([d,b]);continue}
+    grid=null;
+    const body=b.type=='text'?'<ul>'+b.items.map(i=>`<li>${esc(i)}</li>`).join('')+'</ul>':`<table><tr>${b.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${b.rows.map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table>`;
+    el.insertAdjacentHTML('beforeend',`<div class="card"><h3>${esc(b.title)}</h3>${body}</div>`)}
+  charts.forEach(([d,b])=>{const i=document.createElement('div');d.appendChild(i);plot(i,b)})}
+
+function plot(el,b){
+  if(!window.Plotly){el.textContent='Chart library could not load: '+b.title;return}
+  const k=b.kind,c='#6366f1';const safe=a=>a&&a.map(v=>typeof v=='string'?esc(v):v);b={...b,x:safe(b.x),y:safe(b.y)};
+  const t={bar:{type:'bar',x:b.x,y:b.y},line:{type:'scatter',mode:'lines+markers',x:b.x,y:b.y},area:{type:'scatter',fill:'tozeroy',x:b.x,y:b.y},
+   pie:{type:'pie',labels:b.x,values:b.y},donut:{type:'pie',hole:.55,labels:b.x,values:b.y},histogram:{type:'histogram',x:b.x},box:{type:'box',y:b.y,name:''},
+   scatter:{type:'scatter',mode:'markers',x:b.x,y:b.y},heatmap:{type:'heatmap',x:b.x,y:b.y,z:b.z,colorscale:'Viridis'}}[k];
+  if(!['pie','donut','heatmap'].includes(k))t.marker={color:c};
+  const ink=getComputedStyle(document.body).color;
+  const xaxis={automargin:true},yaxis={automargin:true};if(['bar','heatmap'].includes(k)){xaxis.type='category'}if(k=='heatmap')yaxis.type='category';
+  Plotly.newPlot(el,[t],{title:{text:esc(b.title),font:{size:14}},height:300,margin:{t:40,r:10,b:40,l:50},paper_bgcolor:'transparent',plot_bgcolor:'transparent',font:{color:ink},xaxis,yaxis},{responsive:true,displaylogo:false})}
+
+const num=v=>v===''?undefined:v;
+function buildOp(){
+  const type=$('op').value,m=$('om').value,v=$('ov').value,columns=[...$('ocols').selectedOptions].map(o=>o.value);
+  const p={columns};if(m){p.method=m;p.case=m;p.to=m;p.action=m;p.function=m}
+  if(type=='fill_missing')p.value=v;
+  if(type=='filter_rows'||type=='formula')p.expression=v;
+  if(type=='merge_categories')p.mapping=Object.fromEntries(v.split(';').filter(x=>x.includes('=')).map(x=>x.split('=').map(y=>y.trim())));
+  if($('on')){p.new_name=num($('on').value);p.delimiter=$('od').value;p.value_column=$('ovc').value;if(type=='join'){p.name=$('oj').value;p.key=$('ok').value}}
+  return {type,params:p}}
+async function doOp(preview){const op=buildOp();
+  if(preview){if(op.type=='join')return say('Preview is not available for join; apply it and use Undo if needed.');draw($('preview'),(await api(`projects/${P.id}/preview`,{method:'POST',json:op})).blocks);return}
+  await api(`projects/${P.id}/ops`,{method:'POST',json:op});reload()}
+async function autoClean(){if(!confirm('Apply: trim spaces, standardise category text, fix dates, remove duplicates, fill numeric (median) and category (mode) gaps? You can undo each step.'))return;
+  const steps=['trim','standardize_text','fix_dates','drop_duplicates','fill_missing'];
+  for(const type of steps){try{await api(`projects/${P.id}/ops`,{method:'POST',json:{type,params:{}}})}catch(e){}}reload()}
+async function undo(all){await api(`projects/${P.id}/ops?all=${all}`,{method:'DELETE'});reload()}
+async function set_(settings){await api('projects/'+P.id,{method:'PATCH',json:{settings}});reload()}
+function saveContext(){set_({context:Object.fromEntries(['domain','problem','objectives','stakeholders','scope'].map(k=>[k,$('c_'+k).value]))})}
+function saveDict(){const d=P.settings.dictionary||{};d[$('dc').value]={...d[$('dc').value],[$('df').value]:$('dv').value};set_({dictionary:d})}
+function addRule(){set_({rules:[...(P.settings.rules||[]),{column:$('rc').value,rule:$('rr').value,value:$('rv').value}]})}
+function addKpi(){if(!$('kn').value)return say('Name the KPI.');set_({kpis:[...(P.settings.kpis||[]),{name:$('kn').value,function:$('kf').value,column:$('kc').value}]})}
+async function addTest(){const t={test:$('tt').value,a:$('ta').value,b:$('tb').value};
+  if(t.a==t.b)return say('Choose two different columns.');
+  await set_({tests:[t,...(P.settings.tests||[])].slice(0,6)});say('If the test is not listed, its assumptions are not met by these columns.')}
+function setFilter(s){filters.values[s.dataset.col]=s.value;open_(12)}
+async function rename(){const n=prompt('New project name',P.name);if(n){await api('projects/'+P.id,{method:'PATCH',json:{name:n}});reload()}}
+async function del(){if(confirm('Delete this project and its data permanently?')){await api('projects/'+P.id,{method:'DELETE'});home()}}
+async function dl(kind){say('Preparing download…');$('msg').style.background='#4f46e5';
+  try{const b=await api(`projects/${P.id}/download/${kind}`,{blob:true});const a=document.createElement('a');
+  const ext={original:P.file.split('.').pop(),pdf:'pdf',docx:'docx',csv:'csv',xlsx:'xlsx','dictionary.csv':'csv','dictionary.xlsx':'xlsx'}[kind];
+  a.href=URL.createObjectURL(b);a.download=`${P.name}_${kind.split('.')[0]}.${ext}`;a.click();$('msg').style.display='none'}finally{$('msg').style.background=''}}
+async function explain(){if(!$('consent').checked)return say('Tick the consent box first.');$('ai').innerHTML='<div class="spin"></div>';
+  try{const r=await api(`projects/${P.id}/ai/${mod}`,{method:'POST',json:{consent:true,question:$('q').value}});$('ai').innerHTML='<p style="white-space:pre-wrap">'+esc(r.text)+'</p>'}catch(e){$('ai').textContent=e.message}}
+fetch('/api/config').then(r=>r.json()).then(c=>{cfg=c;home()});
+</script>
+</body>
+</html>
